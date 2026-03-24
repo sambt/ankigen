@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ankigen"
+version = "0.1.0"
+description = "Generate Anki flashcards from PDFs and web content using Claude"
+requires-python = ">=3.10"
+dependencies = [
+    "marker-pdf",
+    "trafilatura",
+    "streamlit",
+    "requests",
+    "pydantic>=2.0",
+    "genanki",
+]
+
+[project.scripts]
+ankigen = "ankigen.cli:main"

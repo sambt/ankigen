@@ -55,6 +55,18 @@ Default models:
 
 Override with `--model` (e.g., `--model google/gemini-2.5-pro-preview`).
 
+### Generation modes
+
+Control what types of cards are generated:
+
+| Mode | Description |
+|------|-------------|
+| `comprehensive` (default) | Thorough coverage — definitions, formulas, intuition, applications |
+| `core` | Key concepts only — fewer, higher-impact cards |
+| `formulas` | Formulas and equations only — heavy on cloze math cards |
+| `conceptual` | Deep understanding — intuition, reasoning, connections (minimal formulas) |
+| `exam` | Exam prep — definitions, formulas, gotchas, proof sketches |
+
 ## Usage
 
 ```bash
@@ -111,6 +123,16 @@ uv run ankigen paper.pdf -g openrouter -m "meta-llama/llama-4-maverick"
 
 # Combine: Mistral OCR extraction + Gemini generation via OpenRouter
 uv run ankigen paper.pdf -x mistral -g openrouter -m "google/gemini-2.5-pro-preview" -p 1-30
+
+# Generation modes
+uv run ankigen paper.pdf --mode core            # key concepts only
+uv run ankigen paper.pdf --mode formulas        # equations and math only
+uv run ankigen paper.pdf --mode conceptual      # deep understanding, minimal formulas
+uv run ankigen paper.pdf --mode exam            # exam prep with gotchas and proof sketches
+
+# Combine mode with other options
+uv run ankigen textbook.pdf -p 180-210 --mode formulas -d "Stats::Formulas"
+uv run ankigen paper.pdf --mode exam -i "focus on hypothesis testing"
 ```
 
 ## Options
@@ -122,6 +144,7 @@ uv run ankigen paper.pdf -x mistral -g openrouter -m "google/gemini-2.5-pro-prev
 | `-p`, `--pages RANGE` | Page range to extract, 1-indexed (e.g., `180-210`, `1-5,20-30`) |
 | `-g`, `--generator` | LLM backend: `claude-code` (default), `claude-api`, or `openrouter` |
 | `-m`, `--model` | Model override for `claude-api` / `openrouter` (e.g., `google/gemini-2.5-pro-preview`) |
+| `--mode` | Generation mode: `comprehensive` (default), `core`, `formulas`, `conceptual`, `exam` |
 | `-i`, `--instructions` | Custom instructions for the LLM (e.g., "focus on chapter 8") |
 | `-d`, `--deck` | Target Anki deck name (default: "Default") |
 | `--no-review` | Skip the Streamlit review UI, add cards directly |

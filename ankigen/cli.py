@@ -10,7 +10,8 @@ from pathlib import Path
 
 from .extract import extract, parse_pages, EXTRACTORS
 from .generate import generate_cards, GENERATORS
-from .anki_client import is_available, get_existing_fronts, add_cards, export_apkg
+from .prompts import MODES, MODE_DESCRIPTIONS
+from .anki_client import is_available, get_existing_tags, add_cards, export_apkg
 from .models import CardSet
 
 
@@ -72,6 +73,14 @@ def main():
         help="Model override for claude-api or openrouter backends "
              "(e.g., 'claude-sonnet-4-20250514', 'google/gemini-2.5-pro-preview').",
     )
+
+    mode_help_lines = [f"{m}: {d}" for m, d in MODE_DESCRIPTIONS.items()]
+    parser.add_argument(
+        "--mode",
+        choices=MODES,
+        default="comprehensive",
+        help="Card generation mode. " + " | ".join(mode_help_lines),
+    )
     parser.add_argument(
         "--no-cache",
         action="store_true",
@@ -97,28 +106,29 @@ def main():
 
     print(f"Extracted {len(content)} characters of text.")
 
-    # Step 2: Optionally fetch existing cards for duplicate avoidance
-    existing_fronts = None
+    # Step 2: Optionally fetch existing tags for duplicate avoidance
+    existing_tags = None
     if args.no_duplicates and is_available():
-        print(f"Fetching existing cards from deck '{args.deck}' for duplicate avoidance...")
+        print(f"Fetching existing tags from deck '{args.deck}' for duplicate avoidance...")
         try:
-            existing_fronts = get_existing_fronts(args.deck)
-            print(f"Found {len(existing_fronts)} existing cards.")
+            existing_tags = get_existing_tags(args.deck)
+            print(f"Found {len(existing_tags)} existing topic tags: {', '.join(existing_tags[:20])}")
         except Exception as e:
-            print(f"Warning: could not fetch existing cards: {e}")
+            print(f"Warning: could not fetch existing tags: {e}")
 
     # Step 3: Generate cards via LLM
     model_msg = f" ({args.model})" if args.model else ""
-    print(f"Generating flashcards [generator: {args.generator}{model_msg}]...")
+    print(f"Generating flashcards [generator: {args.generator}{model_msg}, mode: {args.mode}]...")
     try:
         card_set = generate_cards(
             content=content,
             source=args.source,
             instructions=args.instructions,
             deck=args.deck,
-            existing_fronts=existing_fronts,
+            existing_tags=existing_tags,
             generator=args.generator,
             model=args.model,
+            mode=args.mode,
         )
     except Exception as e:
         print(f"Error generating cards: {e}", file=sys.stderr)

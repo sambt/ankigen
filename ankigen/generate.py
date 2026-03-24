@@ -12,7 +12,7 @@ from pathlib import Path
 import requests as http_requests
 
 from .models import Card, CardSet, CardType
-from .prompts import SYSTEM_PROMPT, build_generation_prompt, build_user_prompt
+from .prompts import get_system_prompt, build_generation_prompt, build_user_prompt
 
 GENERATORS = ("claude-code", "claude-api", "openrouter")
 
@@ -82,7 +82,9 @@ def _generate_claude_code(prompt: str) -> str:
 # Backend: Claude API (direct)
 # ---------------------------------------------------------------------------
 
-def _generate_claude_api(prompt: str, model: str | None = None) -> str:
+def _generate_claude_api(
+    prompt: str, model: str | None = None, mode: str = "comprehensive",
+) -> str:
     """Generate via the Anthropic API directly.
 
     Requires ANTHROPIC_API_KEY environment variable.
@@ -103,7 +105,7 @@ def _generate_claude_api(prompt: str, model: str | None = None) -> str:
         json={
             "model": model,
             "max_tokens": 16384,
-            "system": SYSTEM_PROMPT,
+            "system": get_system_prompt(mode),
             "messages": [{"role": "user", "content": prompt}],
         },
         timeout=300,
@@ -117,7 +119,9 @@ def _generate_claude_api(prompt: str, model: str | None = None) -> str:
 # Backend: OpenRouter (any model)
 # ---------------------------------------------------------------------------
 
-def _generate_openrouter(prompt: str, model: str | None = None) -> str:
+def _generate_openrouter(
+    prompt: str, model: str | None = None, mode: str = "comprehensive",
+) -> str:
     """Generate via OpenRouter's OpenAI-compatible API.
 
     Requires OPENROUTER_KEY environment variable.
@@ -138,7 +142,7 @@ def _generate_openrouter(prompt: str, model: str | None = None) -> str:
             "model": model,
             "max_tokens": 16384,
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": get_system_prompt(mode)},
                 {"role": "user", "content": prompt},
             ],
         },
@@ -165,9 +169,10 @@ def generate_cards(
     source: str = "",
     instructions: str = "",
     deck: str = "Default",
-    existing_fronts: list[str] | None = None,
+    existing_tags: list[str] | None = None,
     generator: str = "claude-code",
     model: str | None = None,
+    mode: str = "comprehensive",
 ) -> CardSet:
     """Generate flashcards using the specified LLM backend.
 
@@ -176,9 +181,10 @@ def generate_cards(
         source: Source identifier (file path or URL).
         instructions: Optional user instructions for generation.
         deck: Target Anki deck name.
-        existing_fronts: Existing card fronts to avoid duplicates.
+        existing_tags: Existing tags in the deck to avoid duplicate topics.
         generator: LLM backend — "claude-code", "claude-api", or "openrouter".
         model: Model override (for claude-api and openrouter backends).
+        mode: Generation mode — controls the type of cards produced.
 
     Returns:
         A CardSet with generated cards.
@@ -189,12 +195,12 @@ def generate_cards(
 
     if generator == "claude-code":
         # Claude Code CLI gets the full prompt (system + user combined)
-        full_prompt = build_generation_prompt(content, instructions, existing_fronts)
+        full_prompt = build_generation_prompt(content, instructions, existing_tags, mode)
         raw_text = backend_fn(full_prompt)
     else:
         # API backends get the user prompt only (system prompt sent separately)
-        user_prompt = build_user_prompt(content, instructions, existing_fronts)
-        raw_text = backend_fn(user_prompt, model)
+        user_prompt = build_user_prompt(content, instructions, existing_tags)
+        raw_text = backend_fn(user_prompt, model, mode)
 
     cards_data = parse_cards_json(raw_text)
 

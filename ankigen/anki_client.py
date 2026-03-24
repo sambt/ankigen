@@ -65,6 +65,21 @@ def get_existing_fronts(deck: str) -> list[str]:
     return fronts
 
 
+def get_existing_tags(deck: str) -> list[str]:
+    """Fetch all unique tags used by notes in a deck.
+
+    Much more compact than fetching all card fronts — scales to thousands of cards.
+    """
+    note_ids = _invoke("findNotes", query=f'"deck:{deck}"')
+    if not note_ids:
+        return []
+    notes_info = _invoke("notesInfo", notes=note_ids)
+    tags: set[str] = set()
+    for note in notes_info:
+        tags.update(note.get("tags", []))
+    return sorted(tags)
+
+
 def _card_to_note(card: Card, deck: str) -> dict:
     """Convert a Card to an AnkiConnect note object."""
     if card.type == CardType.CLOZE:

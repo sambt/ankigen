@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 # Add project root to path so we can import ankigen
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -63,6 +64,42 @@ def render_math_text(text: str) -> str:
     return text
 
 
+def _inject_keyboard_shortcuts():
+    """Inject JavaScript for keyboard navigation.
+
+    - Left/Right arrows: navigate between cards
+    - Space: toggle approve/reject on current card
+    Shortcuts are disabled when the user is typing in an input or textarea.
+    """
+    components.html("""
+    <script>
+    const doc = window.parent.document;
+    doc.addEventListener('keydown', function(e) {
+        // Don't capture when typing in inputs
+        const tag = e.target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+        if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            const btn = Array.from(doc.querySelectorAll('button'))
+                .find(b => b.innerText.includes('Previous'));
+            if (btn && !btn.disabled) btn.click();
+        } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            const btn = Array.from(doc.querySelectorAll('button'))
+                .find(b => b.innerText.includes('Next'));
+            if (btn && !btn.disabled) btn.click();
+        } else if (e.key === ' ') {
+            e.preventDefault();
+            // Find the approve checkbox (first checkbox on the page)
+            const checkbox = doc.querySelector('input[type="checkbox"]');
+            if (checkbox) checkbox.click();
+        }
+    });
+    </script>
+    """, height=0)
+
+
 def main():
     st.set_page_config(page_title="AnkiGen Review", layout="wide")
     st.title("AnkiGen — Flashcard Review")
@@ -71,7 +108,7 @@ def main():
     if "card_set" not in st.session_state:
         st.session_state.card_set = load_cards()
         st.session_state.approved = [True] * len(st.session_state.card_set.cards)
-        st.session_state.current = 0
+        st.session_state.card_idx = 1  # 1-indexed, used as slider value
         st.session_state.submitted = False
 
     card_set: CardSet = st.session_state.card_set
@@ -90,6 +127,9 @@ def main():
             _write_done_marker()
             os.kill(os.getpid(), signal.SIGTERM)
         st.stop()
+
+    # Inject keyboard shortcuts
+    _inject_keyboard_shortcuts()
 
     # --- Sidebar ---
     with st.sidebar:
@@ -183,28 +223,36 @@ def main():
                 card_set.save(json_path)
                 st.success("Saved!")
 
-    # --- Main area: Card navigation ---
-    idx = st.session_state.current
-    card = cards[idx]
+        st.divider()
+        st.caption("**Shortcuts:** ←/→ navigate cards, Space toggles approve")
 
-    # Navigation
+    # --- Main area: Card navigation ---
+
+    # Navigation buttons update the shared card_idx state
     nav_col1, nav_col2, nav_col3 = st.columns([1, 3, 1])
     with nav_col1:
-        if st.button("← Previous", disabled=(idx == 0)):
-            st.session_state.current = idx - 1
+        if st.button("← Previous", disabled=(st.session_state.card_idx <= 1)):
+            st.session_state.card_idx -= 1
             st.rerun()
-    with nav_col2:
-        st.markdown(f"**Card {idx + 1} of {len(cards)}**  |  Type: `{card.type.value}`")
     with nav_col3:
-        if st.button("Next →", disabled=(idx == len(cards) - 1)):
-            st.session_state.current = idx + 1
+        if st.button("Next →", disabled=(st.session_state.card_idx >= len(cards))):
+            st.session_state.card_idx += 1
             st.rerun()
 
-    # Jump to card
-    new_idx = st.slider("Jump to card", 1, len(cards), idx + 1, key="card_slider") - 1
-    if new_idx != idx:
-        st.session_state.current = new_idx
-        st.rerun()
+    # Slider shares the same session state key, so it stays synced with buttons
+    with nav_col2:
+        st.slider(
+            "Card",
+            min_value=1,
+            max_value=len(cards),
+            key="card_idx",
+            label_visibility="collapsed",
+        )
+
+    idx = st.session_state.card_idx - 1  # 0-indexed for array access
+    card = cards[idx]
+
+    st.markdown(f"**Card {idx + 1} of {len(cards)}**  |  Type: `{card.type.value}`")
 
     st.divider()
 
@@ -275,7 +323,7 @@ def main():
         label = c.front[:80] if c.type == CardType.BASIC else c.cloze_text[:80]
         current_marker = " ← current" if i == idx else ""
         if st.button(f"{status} {i+1}. [{c.type.value}] {label}{current_marker}", key=f"card_btn_{i}"):
-            st.session_state.current = i
+            st.session_state.card_idx = i + 1
             st.rerun()
 
 

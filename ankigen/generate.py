@@ -3,22 +3,11 @@
 from __future__ import annotations
 
 import json
-import os
 import re
-import subprocess
-import sys
-from pathlib import Path
 
-import requests as http_requests
-
+from .llm import call_llm, LLMResponse, GENERATORS
 from .models import Card, CardSet, CardType
-from .prompts import get_system_prompt, build_generation_prompt, build_user_prompt
-
-GENERATORS = ("claude-code", "claude-api", "openrouter")
-
-# Default models
-DEFAULT_CLAUDE_MODEL = "claude-sonnet-4-20250514"
-DEFAULT_OPENROUTER_MODEL = "anthropic/claude-sonnet-4"
+from .prompts import get_system_prompt, build_user_prompt
 
 
 def convert_math_delimiters(text: str) -> str:
@@ -31,8 +20,12 @@ def convert_math_delimiters(text: str) -> str:
 
 
 def parse_cards_json(raw: str) -> list[dict]:
-    """Extract and parse JSON array from an LLM response."""
+    """Extract and parse JSON array from an LLM response.
+
+    Falls back to recovering complete objects from a truncated array.
+    """
     raw = raw.strip()
+
     # Try direct parse
     try:
         data = json.loads(raw)
@@ -41,7 +34,7 @@ def parse_cards_json(raw: str) -> list[dict]:
     except json.JSONDecodeError:
         pass
 
-    # Try to find JSON array in the response (LLM may wrap in markdown fences)
+    # Try to find a complete JSON array in the response (LLM may wrap in markdown fences)
     match = re.search(r'\[.*\]', raw, re.DOTALL)
     if match:
         try:
@@ -49,119 +42,65 @@ def parse_cards_json(raw: str) -> list[dict]:
         except json.JSONDecodeError:
             pass
 
+    # Try to recover complete objects from a truncated array
+    recovered = _recover_partial_json_array(raw)
+    if recovered:
+        return recovered
+
     raise ValueError(f"Could not parse JSON from LLM response. Raw output:\n{raw[:500]}")
 
 
-# ---------------------------------------------------------------------------
-# Backend: Claude Code CLI
-# ---------------------------------------------------------------------------
+def _recover_partial_json_array(raw: str) -> list[dict]:
+    """Recover complete JSON objects from a truncated JSON array.
 
-def _generate_claude_code(prompt: str) -> str:
-    """Generate via `claude -p` subprocess."""
-    result = subprocess.run(
-        ["claude", "-p", "--output-format", "json"],
-        input=prompt,
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"Claude CLI failed (exit {result.returncode}):\n{result.stderr}")
-
-    raw_output = result.stdout.strip()
-    try:
-        wrapper = json.loads(raw_output)
-        if isinstance(wrapper, dict) and "result" in wrapper:
-            return wrapper["result"]
-    except json.JSONDecodeError:
-        pass
-    return raw_output
-
-
-# ---------------------------------------------------------------------------
-# Backend: Claude API (direct)
-# ---------------------------------------------------------------------------
-
-def _generate_claude_api(
-    prompt: str, model: str | None = None, mode: str = "comprehensive",
-) -> str:
-    """Generate via the Anthropic API directly.
-
-    Requires ANTHROPIC_API_KEY environment variable.
+    When the LLM hits the token limit, the response often looks like:
+        [{"type": "basic", ...}, {"type": "cloze", ...}, {"type": "bas
+    This finds all complete objects before the truncation point.
     """
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-    if not api_key:
-        raise RuntimeError("ANTHROPIC_API_KEY environment variable is not set.")
+    # Find the opening bracket
+    start = raw.find("[")
+    if start == -1:
+        return []
 
-    model = model or DEFAULT_CLAUDE_MODEL
+    text = raw[start + 1:]
+    objects = []
+    depth = 0
+    obj_start = None
 
-    resp = http_requests.post(
-        "https://api.anthropic.com/v1/messages",
-        headers={
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        },
-        json={
-            "model": model,
-            "max_tokens": 16384,
-            "system": get_system_prompt(mode),
-            "messages": [{"role": "user", "content": prompt}],
-        },
-        timeout=300,
-    )
-    resp.raise_for_status()
-    data = resp.json()
-    return data["content"][0]["text"]
+    for i, ch in enumerate(text):
+        if ch == "{":
+            if depth == 0:
+                obj_start = i
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0 and obj_start is not None:
+                candidate = text[obj_start:i + 1]
+                try:
+                    obj = json.loads(candidate)
+                    objects.append(obj)
+                except json.JSONDecodeError:
+                    pass
+                obj_start = None
 
-
-# ---------------------------------------------------------------------------
-# Backend: OpenRouter (any model)
-# ---------------------------------------------------------------------------
-
-def _generate_openrouter(
-    prompt: str, model: str | None = None, mode: str = "comprehensive",
-) -> str:
-    """Generate via OpenRouter's OpenAI-compatible API.
-
-    Requires OPENROUTER_KEY environment variable.
-    """
-    api_key = os.environ.get("OPENROUTER_KEY")
-    if not api_key:
-        raise RuntimeError("OPENROUTER_KEY environment variable is not set.")
-
-    model = model or DEFAULT_OPENROUTER_MODEL
-
-    resp = http_requests.post(
-        "https://openrouter.ai/api/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": model,
-            "max_tokens": 16384,
-            "messages": [
-                {"role": "system", "content": get_system_prompt(mode)},
-                {"role": "user", "content": prompt},
-            ],
-        },
-        timeout=300,
-    )
-    resp.raise_for_status()
-    data = resp.json()
-    return data["choices"][0]["message"]["content"]
+    return objects
 
 
-# ---------------------------------------------------------------------------
-# Dispatch
-# ---------------------------------------------------------------------------
-
-_BACKENDS = {
-    "claude-code": _generate_claude_code,
-    "claude-api": _generate_claude_api,
-    "openrouter": _generate_openrouter,
-}
+def _raw_items_to_cards(cards_data: list[dict], source: str) -> list[Card]:
+    """Convert raw JSON dicts into Card objects with math delimiter conversion."""
+    cards = []
+    for item in cards_data:
+        card_type = CardType(item.get("type", "basic"))
+        card = Card(
+            type=card_type,
+            front=convert_math_delimiters(item.get("front", "")),
+            back=convert_math_delimiters(item.get("back", "")),
+            cloze_text=convert_math_delimiters(item.get("cloze_text", "")),
+            tags=item.get("tags", []),
+            source=source,
+        )
+        cards.append(card)
+    return cards
 
 
 def generate_cards(
@@ -187,39 +126,26 @@ def generate_cards(
         mode: Generation mode — controls the type of cards produced.
 
     Returns:
-        A CardSet with generated cards.
+        A CardSet with generated cards. Check card_set.truncated to see if
+        the response was cut off (some cards may have been lost).
     """
-    backend_fn = _BACKENDS.get(generator)
-    if backend_fn is None:
-        raise ValueError(f"Unknown generator: {generator}. Choose from: {', '.join(GENERATORS)}")
+    user_prompt = build_user_prompt(content, instructions, existing_tags)
+    system_prompt = get_system_prompt(mode)
 
-    if generator == "claude-code":
-        # Claude Code CLI gets the full prompt (system + user combined)
-        full_prompt = build_generation_prompt(content, instructions, existing_tags, mode)
-        raw_text = backend_fn(full_prompt)
-    else:
-        # API backends get the user prompt only (system prompt sent separately)
-        user_prompt = build_user_prompt(content, instructions, existing_tags)
-        raw_text = backend_fn(user_prompt, model, mode)
+    response: LLMResponse = call_llm(
+        prompt=user_prompt,
+        system_prompt=system_prompt,
+        generator=generator,
+        model=model,
+    )
 
-    cards_data = parse_cards_json(raw_text)
-
-    cards = []
-    for item in cards_data:
-        card_type = CardType(item.get("type", "basic"))
-        card = Card(
-            type=card_type,
-            front=convert_math_delimiters(item.get("front", "")),
-            back=convert_math_delimiters(item.get("back", "")),
-            cloze_text=convert_math_delimiters(item.get("cloze_text", "")),
-            tags=item.get("tags", []),
-            source=source,
-        )
-        cards.append(card)
+    cards_data = parse_cards_json(response.text)
+    cards = _raw_items_to_cards(cards_data, source)
 
     return CardSet(
         cards=cards,
         source=source,
         instructions=instructions,
         deck=deck,
+        truncated=response.truncated,
     )

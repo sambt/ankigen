@@ -44,6 +44,7 @@ class CardSet(BaseModel):
     source: str = ""  # Original source path or URL
     instructions: str = ""  # User instructions used during generation
     deck: str = "Default"  # Target Anki deck
+    truncated: bool = False  # True if the LLM response was cut off
 
     def save(self, path: str | Path) -> None:
         Path(path).write_text(self.model_dump_json(indent=2))
@@ -51,3 +52,35 @@ class CardSet(BaseModel):
     @classmethod
     def load(cls, path: str | Path) -> CardSet:
         return cls.model_validate_json(Path(path).read_text())
+
+
+class ExtractedAsset(BaseModel):
+    """A non-text asset extracted from a source document."""
+
+    id: str
+    kind: str
+    path: str
+    page: int | None = None
+    caption: str = ""
+
+
+class ExtractedDocument(BaseModel):
+    """Extracted source content plus future asset metadata."""
+
+    source: str
+    extractor: str
+    markdown: str
+    assets: list[ExtractedAsset] = Field(default_factory=list)
+
+
+class StudyGuide(BaseModel):
+    """A generated markdown study guide."""
+
+    content_markdown: str
+    source: str = ""
+    instructions: str = ""
+    mode: str = "overview"
+    title: str = ""
+
+    def save_markdown(self, path: str | Path) -> None:
+        Path(path).write_text(self.content_markdown)

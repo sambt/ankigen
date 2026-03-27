@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlparse
 
-import requests as http_requests
+from .models import ExtractedDocument
 
 CACHE_DIR = Path.home() / ".ankigen" / "cache"
 
@@ -50,9 +50,9 @@ def _render_pdf_pages_to_images(path: str, pages: list[int] | None = None) -> li
 
     Returns a list of base64 strings, one per page.
     """
-    import fitz  # PyMuPDF (bundled with marker-pdf)
+    import pymupdf
 
-    doc = fitz.open(path)
+    doc = pymupdf.open(path)
     page_indices = pages if pages is not None else list(range(len(doc)))
     images = []
     for idx in page_indices:
@@ -82,70 +82,48 @@ def extract_pdf_marker(path: str, pages: list[int] | None = None) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Extractor: Mistral OCR (API)
+# Extractor: Mistral OCR (API) — uses mistralai SDK
 # ---------------------------------------------------------------------------
 
 def extract_pdf_mistral(path: str, pages: list[int] | None = None) -> str:
     """Extract text from a PDF using Mistral OCR API.
 
     Requires MISTRAL_API_KEY environment variable.
-    If pages are specified, only those pages are sent (rendered as images).
+    If pages are specified, only those pages are sent (as a sub-PDF).
     """
+    from mistralai.client import Mistral
+
     api_key = os.environ.get("MISTRAL_API_KEY")
     if not api_key:
         raise RuntimeError("MISTRAL_API_KEY environment variable is not set.")
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    client = Mistral(api_key=api_key)
 
     if pages is not None:
-        # Mistral OCR doesn't support page ranges natively, so we render
-        # the selected pages as images and send them individually.
-        images_b64 = _render_pdf_pages_to_images(path, pages)
-        all_markdown = []
-        for img_b64 in images_b64:
-            resp = http_requests.post(
-                "https://api.mistral.ai/v1/ocr",
-                headers=headers,
-                json={
-                    "model": "mistral-ocr-latest",
-                    "document": {
-                        "type": "image_url",
-                        "image_url": f"data:image/png;base64,{img_b64}",
-                    },
-                },
-                timeout=120,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            for page in data.get("pages", []):
-                all_markdown.append(page.get("markdown", ""))
-        return "\n\n".join(all_markdown)
+        # Build a sub-PDF containing only the requested pages and send as base64.
+        import pymupdf
+
+        doc = pymupdf.open(path)
+        doc.select(pages)  # trims doc in-place to the given 0-indexed pages
+        pdf_b64 = base64.b64encode(doc.tobytes()).decode()
+        doc.close()
     else:
-        # Send the whole PDF as base64
         pdf_b64 = base64.b64encode(Path(path).read_bytes()).decode()
-        resp = http_requests.post(
-            "https://api.mistral.ai/v1/ocr",
-            headers=headers,
-            json={
-                "model": "mistral-ocr-latest",
-                "document": {
-                    "type": "document_url",
-                    "document_url": f"data:application/pdf;base64,{pdf_b64}",
-                },
-            },
-            timeout=300,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        parts = [page.get("markdown", "") for page in data.get("pages", [])]
-        return "\n\n".join(parts)
+
+    ocr_response = client.ocr.process(
+        model="mistral-ocr-latest",
+        document={
+            "type": "document_url",
+            "document_url": f"data:application/pdf;base64,{pdf_b64}",
+        },
+    )
+
+    parts = [page.markdown for page in ocr_response.pages]
+    return "\n\n".join(parts)
 
 
 # ---------------------------------------------------------------------------
-# Extractor: Gemini Flash via OpenRouter (API)
+# Extractor: Gemini Flash via OpenRouter (API) — uses openai SDK
 # ---------------------------------------------------------------------------
 
 _GEMINI_EXTRACTION_PROMPT = r"""Extract ALL text content from this PDF page into Markdown format.
@@ -164,46 +142,36 @@ def extract_pdf_gemini(path: str, pages: list[int] | None = None) -> str:
     Requires OPENROUTER_KEY environment variable.
     Sends each page as an image to the vision model.
     """
+    from openai import OpenAI
+
     api_key = os.environ.get("OPENROUTER_KEY")
     if not api_key:
         raise RuntimeError("OPENROUTER_KEY environment variable is not set.")
 
+    client = OpenAI(base_url="https://openrouter.ai/api/v1", api_key=api_key)
     images_b64 = _render_pdf_pages_to_images(path, pages)
-
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
 
     all_markdown = []
     for img_b64 in images_b64:
-        resp = http_requests.post(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers=headers,
-            json={
-                "model": "google/gemini-2.5-flash-preview",
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": _GEMINI_EXTRACTION_PROMPT},
-                            {
-                                "type": "image_url",
-                                "image_url": {
-                                    "url": f"data:image/png;base64,{img_b64}",
-                                },
+        response = client.chat.completions.create(
+            model="google/gemini-2.5-flash-preview",
+            max_tokens=8192,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": _GEMINI_EXTRACTION_PROMPT},
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:image/png;base64,{img_b64}",
                             },
-                        ],
-                    }
-                ],
-                "max_tokens": 8192,
-            },
-            timeout=120,
+                        },
+                    ],
+                }
+            ],
         )
-        resp.raise_for_status()
-        data = resp.json()
-        content = data["choices"][0]["message"]["content"]
-        all_markdown.append(content)
+        all_markdown.append(response.choices[0].message.content)
 
     return "\n\n".join(all_markdown)
 
@@ -299,6 +267,25 @@ def extract(
 ) -> str:
     """Auto-detect source type and extract content, with caching.
 
+    This compatibility wrapper preserves the original text-only API used by
+    the flashcard generation pipeline.
+    """
+    return extract_document(
+        source,
+        no_cache=no_cache,
+        pages=pages,
+        extractor=extractor,
+    ).markdown
+
+
+def extract_document(
+    source: str,
+    no_cache: bool = False,
+    pages: list[int] | None = None,
+    extractor: str = "marker",
+) -> ExtractedDocument:
+    """Auto-detect source type and extract a structured document, with caching.
+
     Extracted content is cached in ~/.ankigen/cache/ so repeated runs
     against the same source (e.g., different chapters) skip extraction.
 
@@ -309,12 +296,16 @@ def extract(
         extractor: PDF extraction backend — "marker" (local), "mistral", or "gemini".
 
     Returns:
-        Extracted text content with math notation preserved.
+        Structured extracted content with math notation preserved.
     """
     if not no_cache:
         cached = _get_cached(source, pages, extractor)
         if cached is not None:
-            return cached
+            return ExtractedDocument(
+                source=source,
+                extractor=extractor,
+                markdown=cached,
+            )
 
     if is_url(source):
         content = extract_url(source)
@@ -337,4 +328,8 @@ def extract(
             raise ValueError(f"Unsupported file type: {suffix}. Use .pdf, .txt, or .md")
 
     _save_cache(source, content, pages, extractor)
-    return content
+    return ExtractedDocument(
+        source=source,
+        extractor=extractor,
+        markdown=content,
+    )

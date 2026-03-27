@@ -67,6 +67,16 @@ Control what types of cards are generated:
 | `conceptual` | Deep understanding — intuition, reasoning, connections (minimal formulas) |
 | `exam` | Exam prep — definitions, formulas, gotchas, proof sketches |
 
+### Output types
+
+AnkiGen can now generate either flashcards, a markdown study guide, or both from the same extraction pass.
+
+| Output type | Description |
+|-------------|-------------|
+| `flashcards` (default) | Existing flashcard workflow with optional review/import/export |
+| `study-guide` | Generate a markdown study guide only |
+| `both` | Generate flashcards and a markdown study guide |
+
 ## Usage
 
 ```bash
@@ -133,6 +143,17 @@ uv run ankigen paper.pdf --mode exam            # exam prep with gotchas and pro
 # Combine mode with other options
 uv run ankigen textbook.pdf -p 180-210 --mode formulas -d "Stats::Formulas"
 uv run ankigen paper.pdf --mode exam -i "focus on hypothesis testing"
+
+# Generate a markdown study guide instead of flashcards
+uv run ankigen paper.pdf --output-type study-guide --output-markdown guide.md
+
+# Generate both flashcards and a study guide from one extraction pass
+uv run ankigen paper.pdf --output-type both --study-guide-mode cheatsheet
+
+# Study guide modes
+uv run ankigen paper.pdf --output-type study-guide --study-guide-mode overview
+uv run ankigen paper.pdf --output-type study-guide --study-guide-mode core-concepts
+uv run ankigen paper.pdf --output-type study-guide --study-guide-mode exam-summary
 ```
 
 ## Options
@@ -145,6 +166,9 @@ uv run ankigen paper.pdf --mode exam -i "focus on hypothesis testing"
 | `-g`, `--generator` | LLM backend: `claude-code` (default), `claude-api`, or `openrouter` |
 | `-m`, `--model` | Model override for `claude-api` / `openrouter` (e.g., `google/gemini-2.5-pro-preview`) |
 | `--mode` | Generation mode: `comprehensive` (default), `core`, `formulas`, `conceptual`, `exam` |
+| `--output-type` | Output type: `flashcards` (default), `study-guide`, or `both` |
+| `--study-guide-mode` | Study guide mode: `overview` (default), `cheatsheet`, `core-concepts`, `exam-summary` |
+| `--output-markdown PATH` | Save generated study guide markdown to a specific path |
 | `-i`, `--instructions` | Custom instructions for the LLM (e.g., "focus on chapter 8") |
 | `-d`, `--deck` | Target Anki deck name (default: "Default") |
 | `--no-review` | Skip the Streamlit review UI, add cards directly |
@@ -179,9 +203,9 @@ Extracted content is cached in `~/.ankigen/cache/` so repeated runs against the 
 ```
 Source (PDF/URL)
   → Content extraction (marker-pdf / Mistral OCR / Gemini Flash / trafilatura) — cached
-  → Card generation (Claude Code CLI / Claude API / OpenRouter)
-  → Review UI (Streamlit)
-  → Anki import (AnkiConnect / .apkg export)
+  → Flashcard generation and/or study guide generation (Claude Code CLI / Claude API / OpenRouter)
+  → Review UI (Streamlit, flashcards only)
+  → Anki import (AnkiConnect / .apkg export, flashcards only)
 ```
 
 ## Card Types
@@ -198,3 +222,7 @@ Math is formatted with Anki MathJax delimiters: `\(...\)` for inline, `\[...\]` 
 - `.pdf` — academic papers, textbooks (extracted via marker-pdf with LaTeX preservation)
 - `.txt`, `.md` — plain text and markdown files
 - URLs — blog posts, articles (extracted via trafilatura)
+
+## Study Guides
+
+Study guides are generated as markdown files. The first implementation is text-only and reuses the same extracted source content as the flashcard pipeline, but it is structured so richer document assets can be added later without changing the default flashcard behavior.

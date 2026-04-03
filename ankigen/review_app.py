@@ -119,11 +119,8 @@ def main():
         st.stop()
 
     if st.session_state.submitted:
-        st.success("Cards submitted to Anki! You can close this tab.")
-        st.info("The Streamlit server is still running. Click below to stop it, "
-                "or press Ctrl+C in the terminal.")
-        if st.button("Stop server", type="primary"):
-            # Write a done marker so the CLI knows we finished
+        st.success("Cards submitted! You can quit now.")
+        if st.button("Quit", type="primary"):
             _write_done_marker()
             os.kill(os.getpid(), signal.SIGTERM)
         st.stop()
@@ -225,6 +222,11 @@ def main():
 
         st.divider()
         st.caption("**Shortcuts:** ←/→ navigate cards, Space toggles approve")
+
+        st.divider()
+        if st.button("Quit", help="Stop the server and return to the terminal"):
+            _write_done_marker()
+            os.kill(os.getpid(), signal.SIGTERM)
 
     # --- Main area: Card navigation ---
 

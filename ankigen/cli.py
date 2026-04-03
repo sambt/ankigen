@@ -20,6 +20,15 @@ from .models import CardSet
 CARDS_DIR = Path.home() / ".ankigen" / "cards"
 
 
+def _launch_gui():
+    """Launch the Streamlit web GUI."""
+    print("Launching AnkiGen web interface...")
+    subprocess.run(
+        [sys.executable, "-m", "streamlit", "run",
+         str(Path(__file__).parent / "web_app.py")],
+    )
+
+
 def _default_json_path(source: str) -> Path:
     """Generate a default JSON output path in ~/.ankigen/cards/."""
     CARDS_DIR.mkdir(parents=True, exist_ok=True)
@@ -39,7 +48,14 @@ def main():
     )
     parser.add_argument(
         "source",
-        help="Path to a PDF file, or a URL to a web page.",
+        nargs="?",
+        default=None,
+        help="Path to a PDF file, or a URL to a web page. If omitted, launches the web GUI.",
+    )
+    parser.add_argument(
+        "--gui",
+        action="store_true",
+        help="Launch the web-based GUI instead of running the CLI pipeline.",
     )
     parser.add_argument(
         "--instructions", "-i",
@@ -128,6 +144,11 @@ def main():
     )
 
     args = parser.parse_args()
+
+    # Launch web GUI if no source provided or --gui flag
+    if args.gui or args.source is None:
+        _launch_gui()
+        return
 
     def default_markdown_path(source: str) -> Path:
         if source.startswith(("http://", "https://")):

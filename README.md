@@ -77,7 +77,29 @@ AnkiGen can now generate either flashcards, a markdown study guide, or both from
 | `study-guide` | Generate a markdown study guide only |
 | `both` | Generate flashcards and a markdown study guide |
 
-## Usage
+## Web GUI
+
+Run `ankigen` with no arguments to launch a browser-based interface for the full pipeline:
+
+```bash
+uv run ankigen
+# or explicitly:
+uv run ankigen --gui
+```
+
+The GUI lets you:
+
+- **Upload a PDF**, enter a file path, or paste a URL
+- **Choose what to generate** — flashcards, study guide, or both
+- **Configure all settings** — card generation mode, study guide mode, deck name, custom instructions, duplicate avoidance
+- **Pick models** for each stage — extraction backend (marker / Mistral OCR / Gemini Flash) and generation backend (Claude Code / Claude API / OpenRouter) with optional model override
+- **Set a page range** for large textbooks
+- **Review flashcards** inline — navigate, edit, approve/reject, then submit to Anki or export `.apkg`
+- **View and download** the study guide as markdown
+
+All the same options available in the CLI are exposed in the GUI.
+
+## CLI Usage
 
 ```bash
 # Generate cards from a PDF — opens review UI in your browser
@@ -160,7 +182,8 @@ uv run ankigen paper.pdf --output-type study-guide --study-guide-mode exam-summa
 
 | Flag | Description |
 |------|-------------|
-| `source` | PDF file path or URL (required) |
+| `source` | PDF file path or URL (optional — omit to launch web GUI) |
+| `--gui` | Launch the web GUI explicitly |
 | `-x`, `--extractor` | PDF extraction backend: `marker` (default), `mistral`, or `gemini` |
 | `-p`, `--pages RANGE` | Page range to extract, 1-indexed (e.g., `180-210`, `1-5,20-30`) |
 | `-g`, `--generator` | LLM backend: `claude-code` (default), `claude-api`, or `openrouter` |
